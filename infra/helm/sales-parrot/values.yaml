@@ -1,0 +1,284 @@
+# -------------------------------------------------------------------
+# Sales Parrot Agent — Default Values (base / development)
+# Override per-environment with values-staging.yaml or values-production.yaml
+# -------------------------------------------------------------------
+
+global:
+  namespace: sales-parrot
+  environment: development
+  imagePullPolicy: IfNotPresent
+  # AWS account ID used to construct ECR image URIs
+  awsAccountId: "123456789012"
+  awsRegion: us-east-1
+  ecrRegistry: ""  # computed as {{ .Values.global.awsAccountId }}.dkr.ecr.{{ .Values.global.awsRegion }}.amazonaws.com
+  domain: sales-parrot.dev.internal
+  tlsCertArn: ""
+
+# ---------------------------------------------------------------
+# Web — Next.js frontend
+# ---------------------------------------------------------------
+web:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: sales-parrot/web
+    tag: latest
+  port: 3000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  probes:
+    liveness:
+      path: /api/health
+      initialDelaySeconds: 15
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    readiness:
+      path: /api/health
+      initialDelaySeconds: 5
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  topologySpreadConstraints:
+    maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+
+# ---------------------------------------------------------------
+# OpenClaw Gateway
+# ---------------------------------------------------------------
+openclawGateway:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: sales-parrot/openclaw-gateway
+    tag: latest
+  port: 18789
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 65
+    targetMemoryUtilizationPercentage: 75
+  probes:
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 20
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      timeoutSeconds: 5
+      failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  topologySpreadConstraints:
+    maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+
+# ---------------------------------------------------------------
+# Temporal Worker
+# ---------------------------------------------------------------
+temporalWorker:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: sales-parrot/temporal-worker
+    tag: latest
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  keda:
+    enabled: true
+    minReplicaCount: 1
+    maxReplicaCount: 50
+    pollingInterval: 15
+    cooldownPeriod: 300
+    # Temporal queue-depth trigger configuration
+    temporal:
+      address: temporal.temporal.svc.cluster.local:7233
+      namespace: sales-parrot
+      taskQueue: sales-parrot-tasks
+      targetQueueSize: 5
+  probes:
+    liveness:
+      exec:
+        command:
+          - /bin/sh
+          - -c
+          - "pgrep -f temporal-worker"
+      initialDelaySeconds: 30
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readiness:
+      exec:
+        command:
+          - /bin/sh
+          - -c
+          - "pgrep -f temporal-worker"
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  topologySpreadConstraints:
+    maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+
+# ---------------------------------------------------------------
+# Agent Worker — LangGraph agent
+# ---------------------------------------------------------------
+agentWorker:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: sales-parrot/agent-worker
+    tag: latest
+  port: 3001
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 60
+    targetMemoryUtilizationPercentage: 70
+  probes:
+    liveness:
+      path: /health
+      initialDelaySeconds: 20
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readiness:
+      path: /health
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      timeoutSeconds: 5
+      failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  topologySpreadConstraints:
+    maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+
+# ---------------------------------------------------------------
+# Ingress — AWS ALB
+# ---------------------------------------------------------------
+ingress:
+  enabled: true
+  className: alb
+  annotations: {}
+  hosts:
+    - host: sales-parrot.dev.internal
+      paths:
+        - path: /
+          pathType: Prefix
+          serviceName: web
+          servicePort: 3000
+        - path: /api/gateway
+          pathType: Prefix
+          serviceName: openclaw-gateway
+          servicePort: 18789
+        - path: /api/agent
+          pathType: Prefix
+          serviceName: agent-worker
+          servicePort: 3001
+
+# ---------------------------------------------------------------
+# ConfigMap — non-secret application configuration
+# ---------------------------------------------------------------
+config:
+  NODE_ENV: development
+  LOG_LEVEL: debug
+  TEMPORAL_ADDRESS: temporal.temporal.svc.cluster.local:7233
+  TEMPORAL_NAMESPACE: sales-parrot
+  TEMPORAL_TASK_QUEUE: sales-parrot-tasks
+  OPENCLAW_GATEWAY_URL: http://openclaw-gateway:18789
+  AGENT_WORKER_URL: http://agent-worker:3001
+
+# ---------------------------------------------------------------
+# External Secrets — AWS Secrets Manager
+# ---------------------------------------------------------------
+externalSecrets:
+  enabled: true
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  secrets:
+    - name: sales-parrot-secrets
+      remoteRef: sales-parrot/app-secrets
+      keys:
+        - secretKey: DATABASE_URL
+          remoteKey: sales-parrot/app-secrets
+          property: DATABASE_URL
+        - secretKey: OPENAI_API_KEY
+          remoteKey: sales-parrot/app-secrets
+          property: OPENAI_API_KEY
+        - secretKey: ANTHROPIC_API_KEY
+          remoteKey: sales-parrot/app-secrets
+          property: ANTHROPIC_API_KEY
+        - secretKey: SLACK_BOT_TOKEN
+          remoteKey: sales-parrot/app-secrets
+          property: SLACK_BOT_TOKEN
+        - secretKey: SLACK_SIGNING_SECRET
+          remoteKey: sales-parrot/app-secrets
+          property: SLACK_SIGNING_SECRET
+
+# ---------------------------------------------------------------
+# Network Policies
+# ---------------------------------------------------------------
+networkPolicies:
+  enabled: true
+
+# ---------------------------------------------------------------
+# Pod Disruption Budgets
+# ---------------------------------------------------------------
+podDisruptionBudgets:
+  enabled: true
+
+# ---------------------------------------------------------------
+# Service Account
+# ---------------------------------------------------------------
+serviceAccount:
+  create: true
+  annotations: {}
+  name: sales-parrot

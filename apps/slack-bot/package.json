@@ -1,0 +1,10 @@
+{
+  "name": "@gtm/slack-bot",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "echo 'Slack bot — Phase 2'",
+    "build": "echo 'Slack bot — Phase 2'",
+    "typecheck": "echo 'Slack bot — Phase 2'"
+  }
+}

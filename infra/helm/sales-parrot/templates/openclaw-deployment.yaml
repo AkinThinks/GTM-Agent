@@ -1,0 +1,125 @@
+{{- if .Values.openclawGateway.enabled }}
+{{- $registry := include "sales-parrot.ecrRegistry" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openclaw-gateway
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "openclaw-gateway" "root" .) | nindent 4 }}
+spec:
+  replicas: {{ .Values.openclawGateway.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "sales-parrot.selectorLabels" (dict "component" "openclaw-gateway" "root" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sales-parrot.labels" (dict "component" "openclaw-gateway" "root" .) | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "sales-parrot.serviceAccountName" . }}
+      securityContext:
+        {{- include "sales-parrot.podSecurityContext" . | nindent 8 }}
+      affinity:
+        {{- include "sales-parrot.antiAffinity" (dict "component" "openclaw-gateway") | nindent 8 }}
+      topologySpreadConstraints:
+        {{- include "sales-parrot.topologySpreadConstraints" (dict "component" "openclaw-gateway" "root" . "spread" .Values.openclawGateway.topologySpreadConstraints) | nindent 8 }}
+      {{- with .Values.openclawGateway.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.openclawGateway.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: openclaw-gateway
+          image: {{ include "sales-parrot.image" (dict "registry" $registry "repository" .Values.openclawGateway.image.repository "tag" .Values.openclawGateway.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- include "sales-parrot.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.openclawGateway.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sales-parrot-config
+            - secretRef:
+                name: sales-parrot-secrets
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.openclawGateway.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.openclawGateway.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.openclawGateway.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.openclawGateway.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.openclawGateway.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.openclawGateway.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.openclawGateway.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.openclawGateway.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.openclawGateway.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.openclawGateway.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.openclawGateway.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+{{- if .Values.openclawGateway.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: openclaw-gateway
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "openclaw-gateway" "root" .) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: openclaw-gateway
+  minReplicas: {{ .Values.openclawGateway.hpa.minReplicas }}
+  maxReplicas: {{ .Values.openclawGateway.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.openclawGateway.hpa.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.openclawGateway.hpa.targetMemoryUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+{{- end }}
+{{- end }}

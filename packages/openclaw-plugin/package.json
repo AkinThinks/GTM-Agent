@@ -1,0 +1,33 @@
+{
+  "name": "@gtm/openclaw-plugin",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "openclaw": {
+    "extensions": ["./dist/index.js"],
+    "slots": ["tool"]
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@gtm/shared": "workspace:*",
+    "@gtm/db": "workspace:*",
+    "@gtm/tool-integrations": "workspace:*",
+    "@gtm/agent-core": "workspace:*",
+    "zod-to-json-schema": "^3.23.0",
+    "zod": "^3.23.0",
+    "drizzle-orm": "^0.36.0"
+  },
+  "devDependencies": {
+    "@gtm/config": "workspace:*",
+    "typescript": "^5.5.0",
+    "vitest": "^2.1.0"
+  }
+}

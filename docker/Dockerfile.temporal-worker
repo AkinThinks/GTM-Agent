@@ -1,0 +1,30 @@
+FROM node:22-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+WORKDIR /app
+
+# Install dependencies
+FROM base AS deps
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY packages/config/package.json packages/config/
+COPY packages/agent-core/package.json packages/agent-core/
+COPY packages/tool-integrations/package.json packages/tool-integrations/
+COPY apps/temporal-worker/package.json apps/temporal-worker/
+RUN pnpm install --frozen-lockfile
+
+# Build
+FROM base AS builder
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/packages/ ./packages/
+COPY --from=deps /app/apps/temporal-worker/node_modules ./apps/temporal-worker/node_modules
+COPY . .
+RUN pnpm turbo build --filter=@gtm/temporal-worker
+
+# Production
+FROM base AS runner
+ENV NODE_ENV=production
+RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 gtm
+COPY --from=builder /app ./
+USER gtm
+CMD ["node", "apps/temporal-worker/dist/worker.js"]

@@ -1,0 +1,40 @@
+{
+  "id": "gtm-agent",
+  "name": "GTM Agent",
+  "description": "Go-To-Market AI agent tools — CRM, enrichment, email, and multi-step workflow orchestration",
+  "version": "0.0.1",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "tenantId": {
+        "type": "string",
+        "description": "The default tenant ID for tool execution"
+      },
+      "hubspotApiKey": {
+        "type": "string",
+        "description": "HubSpot API key"
+      },
+      "apolloApiKey": {
+        "type": "string",
+        "description": "Apollo API key"
+      },
+      "sendgridApiKey": {
+        "type": "string",
+        "description": "SendGrid API key"
+      },
+      "sendgridFromEmail": {
+        "type": "string",
+        "description": "Sender email address"
+      },
+      "sendgridFromName": {
+        "type": "string",
+        "description": "Sender display name"
+      }
+    }
+  },
+  "uiHints": {
+    "hubspotApiKey": { "label": "HubSpot API Key", "sensitive": true },
+    "apolloApiKey": { "label": "Apollo API Key", "sensitive": true },
+    "sendgridApiKey": { "label": "SendGrid API Key", "sensitive": true }
+  }
+}

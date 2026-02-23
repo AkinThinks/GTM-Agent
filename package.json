@@ -1,0 +1,32 @@
+{
+  "name": "gtm-agent",
+  "private": true,
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "test": "turbo test",
+    "lint": "turbo lint",
+    "typecheck": "turbo typecheck",
+    "db:generate": "turbo db:generate --filter=@gtm/db",
+    "db:migrate": "turbo db:migrate --filter=@gtm/db",
+    "db:push": "turbo db:push --filter=@gtm/db",
+    "db:seed": "pnpm --filter @gtm/db db:seed",
+    "db:setup": "pnpm --filter @gtm/db db:setup",
+    "docker:up": "docker compose -f docker/docker-compose.yml up -d",
+    "docker:down": "docker compose -f docker/docker-compose.yml down",
+    "openclaw:dev": "turbo dev --filter=@gtm/openclaw-gateway",
+    "openclaw:build": "turbo build --filter=@gtm/openclaw-gateway",
+    "openclaw:start": "pnpm --filter @gtm/openclaw-gateway start",
+    "openclaw:provision": "pnpm --filter @gtm/openclaw-gateway provision",
+    "agent:cli": "pnpm --filter @gtm/agent-worker cli",
+    "clean": "turbo clean && rm -rf node_modules"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.0",
+    "typescript": "^5.5.0"
+  },
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

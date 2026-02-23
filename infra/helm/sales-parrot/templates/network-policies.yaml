@@ -1,0 +1,231 @@
+{{- if .Values.networkPolicies.enabled }}
+# ---------------------------------------------------------------
+# Default deny all ingress and egress within the namespace
+# ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.commonLabels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# ---------------------------------------------------------------
+# Allow DNS resolution for all pods
+# ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.commonLabels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# ---------------------------------------------------------------
+# Web: allow ingress from ALB, allow egress to openclaw-gateway
+# and agent-worker
+# ---------------------------------------------------------------
+{{- if .Values.web.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-ingress
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.commonLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: web
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow ingress from ALB (any source — ALB is external)
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.web.port }}
+  egress:
+    # To openclaw-gateway
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: openclaw-gateway
+      ports:
+        - protocol: TCP
+          port: {{ .Values.openclawGateway.port }}
+    # To agent-worker
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agent-worker
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentWorker.port }}
+    # Allow HTTPS egress (external APIs, etc.)
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+---
+# ---------------------------------------------------------------
+# OpenClaw Gateway: allow ingress from web, allow egress to
+# external APIs
+# ---------------------------------------------------------------
+{{- if .Values.openclawGateway.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openclaw-gateway-ingress
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.commonLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: openclaw-gateway
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: web
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agent-worker
+      ports:
+        - protocol: TCP
+          port: {{ .Values.openclawGateway.port }}
+  egress:
+    # Allow HTTPS egress (external APIs)
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+---
+# ---------------------------------------------------------------
+# Temporal Worker: allow egress to Temporal server, openclaw-gateway,
+# and agent-worker
+# ---------------------------------------------------------------
+{{- if .Values.temporalWorker.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal-worker-policy
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.commonLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: temporal-worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    # To Temporal server (cross-namespace)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: temporal
+      ports:
+        - protocol: TCP
+          port: 7233
+    # To openclaw-gateway
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: openclaw-gateway
+      ports:
+        - protocol: TCP
+          port: {{ .Values.openclawGateway.port }}
+    # To agent-worker
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agent-worker
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentWorker.port }}
+    # Allow HTTPS egress (external APIs)
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+---
+# ---------------------------------------------------------------
+# Agent Worker: allow ingress from web and temporal-worker,
+# allow egress to openclaw-gateway and external APIs
+# ---------------------------------------------------------------
+{{- if .Values.agentWorker.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-worker-policy
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.commonLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: agent-worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: web
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: temporal-worker
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentWorker.port }}
+  egress:
+    # To openclaw-gateway
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: openclaw-gateway
+      ports:
+        - protocol: TCP
+          port: {{ .Values.openclawGateway.port }}
+    # To Temporal server (cross-namespace)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: temporal
+      ports:
+        - protocol: TCP
+          port: 7233
+    # Allow HTTPS egress (external APIs — LLM providers, etc.)
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

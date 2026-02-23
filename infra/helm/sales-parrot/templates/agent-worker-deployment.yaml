@@ -1,0 +1,130 @@
+{{- if .Values.agentWorker.enabled }}
+{{- $registry := include "sales-parrot.ecrRegistry" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-worker
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "agent-worker" "root" .) | nindent 4 }}
+spec:
+  replicas: {{ .Values.agentWorker.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "sales-parrot.selectorLabels" (dict "component" "agent-worker" "root" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sales-parrot.labels" (dict "component" "agent-worker" "root" .) | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "sales-parrot.serviceAccountName" . }}
+      securityContext:
+        {{- include "sales-parrot.podSecurityContext" . | nindent 8 }}
+      affinity:
+        {{- include "sales-parrot.antiAffinity" (dict "component" "agent-worker") | nindent 8 }}
+      topologySpreadConstraints:
+        {{- include "sales-parrot.topologySpreadConstraints" (dict "component" "agent-worker" "root" . "spread" .Values.agentWorker.topologySpreadConstraints) | nindent 8 }}
+      {{- with .Values.agentWorker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agentWorker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: agent-worker
+          image: {{ include "sales-parrot.image" (dict "registry" $registry "repository" .Values.agentWorker.image.repository "tag" .Values.agentWorker.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- include "sales-parrot.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.agentWorker.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sales-parrot-config
+            - secretRef:
+                name: sales-parrot-secrets
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.agentWorker.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.agentWorker.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.agentWorker.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.agentWorker.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.agentWorker.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.agentWorker.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.agentWorker.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.agentWorker.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.agentWorker.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.agentWorker.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.agentWorker.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+{{- if .Values.agentWorker.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agent-worker
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "agent-worker" "root" .) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: agent-worker
+  minReplicas: {{ .Values.agentWorker.hpa.minReplicas }}
+  maxReplicas: {{ .Values.agentWorker.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.agentWorker.hpa.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.agentWorker.hpa.targetMemoryUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 60
+        - type: Percent
+          value: 50
+          periodSeconds: 60
+          selectPolicy: Max
+{{- end }}
+{{- end }}

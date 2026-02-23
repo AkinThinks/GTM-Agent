@@ -1,0 +1,113 @@
+# -------------------------------------------------------------------
+# Sales Parrot Agent — Staging Overrides
+# -------------------------------------------------------------------
+
+global:
+  namespace: sales-parrot-staging
+  environment: staging
+  domain: sales-parrot.staging.example.com
+  tlsCertArn: arn:aws:acm:us-east-1:123456789012:certificate/staging-cert-id
+
+web:
+  replicaCount: 2
+  image:
+    tag: staging
+  resources:
+    requests:
+      cpu: 200m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+  hpa:
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 75
+
+openclawGateway:
+  replicaCount: 2
+  image:
+    tag: staging
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  hpa:
+    minReplicas: 2
+    maxReplicas: 3
+
+temporalWorker:
+  replicaCount: 1
+  image:
+    tag: staging
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  keda:
+    minReplicaCount: 1
+    maxReplicaCount: 10
+    cooldownPeriod: 120
+
+agentWorker:
+  replicaCount: 2
+  image:
+    tag: staging
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  hpa:
+    minReplicas: 2
+    maxReplicas: 6
+
+ingress:
+  hosts:
+    - host: sales-parrot.staging.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          serviceName: web
+          servicePort: 3000
+        - path: /api/gateway
+          pathType: Prefix
+          serviceName: openclaw-gateway
+          servicePort: 18789
+        - path: /api/agent
+          pathType: Prefix
+          serviceName: agent-worker
+          servicePort: 3001
+
+config:
+  NODE_ENV: staging
+  LOG_LEVEL: info
+
+externalSecrets:
+  secrets:
+    - name: sales-parrot-secrets
+      remoteRef: sales-parrot/staging/app-secrets
+      keys:
+        - secretKey: DATABASE_URL
+          remoteKey: sales-parrot/staging/app-secrets
+          property: DATABASE_URL
+        - secretKey: OPENAI_API_KEY
+          remoteKey: sales-parrot/staging/app-secrets
+          property: OPENAI_API_KEY
+        - secretKey: ANTHROPIC_API_KEY
+          remoteKey: sales-parrot/staging/app-secrets
+          property: ANTHROPIC_API_KEY
+        - secretKey: SLACK_BOT_TOKEN
+          remoteKey: sales-parrot/staging/app-secrets
+          property: SLACK_BOT_TOKEN
+        - secretKey: SLACK_SIGNING_SECRET
+          remoteKey: sales-parrot/staging/app-secrets
+          property: SLACK_SIGNING_SECRET

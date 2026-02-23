@@ -1,0 +1,58 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sales-parrot-production
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: sales-parrot
+    environment: production
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    # Require manual sync — no automated deployments to production
+    notifications.argoproj.io/subscribe.on-sync-succeeded.slack: platform-deploys
+    notifications.argoproj.io/subscribe.on-sync-failed.slack: platform-deploys
+    notifications.argoproj.io/subscribe.on-health-degraded.slack: platform-alerts
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/salesparrot/gtm-agent.git
+    targetRevision: main
+    path: infra/helm/sales-parrot
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-production.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sales-parrot-production
+
+  syncPolicy:
+    # NO automated block — production requires manual sync via UI or CLI
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - ServerSideApply=true
+      - ApplyOutOfSyncOnly=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+      jsonPointers:
+        - /spec/metrics
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+
+  revisionHistoryLimit: 20

@@ -1,0 +1,33 @@
+{
+  "name": "@gtm/tool-integrations",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./types": "./dist/types.js",
+    "./registry": "./dist/registry.js",
+    "./router": "./dist/router.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@gtm/shared": "workspace:*",
+    "composio-core": "^0.5.39",
+    "@sendgrid/mail": "^8.1.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@gtm/config": "workspace:*",
+    "typescript": "^5.5.0",
+    "vitest": "^2.1.0",
+    "msw": "^2.7.0"
+  }
+}

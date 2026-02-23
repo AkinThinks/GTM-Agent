@@ -1,0 +1,73 @@
+{{- if .Values.podDisruptionBudgets.enabled }}
+# ---------------------------------------------------------------
+# Web — at least 1 pod must always be available
+# ---------------------------------------------------------------
+{{- if .Values.web.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "web" "root" .) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "sales-parrot.selectorLabels" (dict "component" "web" "root" .) | nindent 6 }}
+{{- end }}
+---
+# ---------------------------------------------------------------
+# OpenClaw Gateway — at least 1 pod must always be available
+# ---------------------------------------------------------------
+{{- if .Values.openclawGateway.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: openclaw-gateway
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "openclaw-gateway" "root" .) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "sales-parrot.selectorLabels" (dict "component" "openclaw-gateway" "root" .) | nindent 6 }}
+{{- end }}
+---
+# ---------------------------------------------------------------
+# Temporal Worker — allow 25% unavailable during voluntary disruptions
+# ---------------------------------------------------------------
+{{- if .Values.temporalWorker.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: temporal-worker
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "temporal-worker" "root" .) | nindent 4 }}
+spec:
+  maxUnavailable: "25%"
+  selector:
+    matchLabels:
+      {{- include "sales-parrot.selectorLabels" (dict "component" "temporal-worker" "root" .) | nindent 6 }}
+{{- end }}
+---
+# ---------------------------------------------------------------
+# Agent Worker — at least 1 pod must always be available
+# ---------------------------------------------------------------
+{{- if .Values.agentWorker.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: agent-worker
+  namespace: {{ include "sales-parrot.namespace" . }}
+  labels:
+    {{- include "sales-parrot.labels" (dict "component" "agent-worker" "root" .) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "sales-parrot.selectorLabels" (dict "component" "agent-worker" "root" .) | nindent 6 }}
+{{- end }}
+{{- end }}

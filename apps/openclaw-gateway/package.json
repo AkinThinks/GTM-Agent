@@ -1,0 +1,27 @@
+{
+  "name": "@gtm/openclaw-gateway",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "provision": "tsx src/provision.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@gtm/shared": "workspace:*",
+    "@gtm/db": "workspace:*",
+    "@gtm/openclaw-plugin": "workspace:*",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@gtm/config": "workspace:*",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.1.0"
+  }
+}

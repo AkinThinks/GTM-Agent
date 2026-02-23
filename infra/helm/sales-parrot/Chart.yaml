@@ -1,0 +1,17 @@
+apiVersion: v2
+name: sales-parrot
+description: Sales Parrot Agent — GTM AI agent platform
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+maintainers:
+  - name: platform-team
+    email: platform@salesparrot.io
+keywords:
+  - sales
+  - agent
+  - temporal
+  - langgraph
+home: https://github.com/salesparrot/gtm-agent
+sources:
+  - https://github.com/salesparrot/gtm-agent

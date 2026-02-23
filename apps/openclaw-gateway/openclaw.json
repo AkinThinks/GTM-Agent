@@ -1,0 +1,27 @@
+{
+  "$schema": "https://openclaw.dev/schema/config.json",
+  "plugins": {
+    "load": {
+      "paths": ["../../packages/openclaw-plugin"]
+    }
+  },
+  "agents": {
+    "list": [
+      {
+        "id": "main",
+        "model": "kimi-k2.5",
+        "tools": {
+          "allow": ["plugin:gtm-agent"]
+        }
+      }
+    ]
+  },
+  "gateway": {
+    "reload": {
+      "mode": "hybrid"
+    }
+  },
+  "logging": {
+    "level": "info"
+  }
+}

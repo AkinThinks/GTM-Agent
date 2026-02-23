@@ -1,0 +1,360 @@
+name: CD — Build, Push & Deploy Sales Parrot
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "infra/helm/**"
+      - "Dockerfile*"
+      - ".github/workflows/cd.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      services:
+        description: "Comma-separated services to build (web,openclaw-gateway,temporal-worker,agent-worker) or 'all'"
+        required: true
+        default: all
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+  ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+
+jobs:
+  # -------------------------------------------------------------------
+  # 1. Determine which services changed
+  # -------------------------------------------------------------------
+  detect-changes:
+    name: Detect changed services
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.changes.outputs.web }}
+      openclaw-gateway: ${{ steps.changes.outputs.openclaw-gateway }}
+      temporal-worker: ${{ steps.changes.outputs.temporal-worker }}
+      agent-worker: ${{ steps.changes.outputs.agent-worker }}
+      any_changed: ${{ steps.changes.outputs.any_changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changes
+        id: changes
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            SERVICES="${{ github.event.inputs.services }}"
+            if [[ "$SERVICES" == "all" ]]; then
+              echo "web=true" >> "$GITHUB_OUTPUT"
+              echo "openclaw-gateway=true" >> "$GITHUB_OUTPUT"
+              echo "temporal-worker=true" >> "$GITHUB_OUTPUT"
+              echo "agent-worker=true" >> "$GITHUB_OUTPUT"
+            else
+              for svc in web openclaw-gateway temporal-worker agent-worker; do
+                if echo "$SERVICES" | grep -q "$svc"; then
+                  echo "${svc}=true" >> "$GITHUB_OUTPUT"
+                else
+                  echo "${svc}=false" >> "$GITHUB_OUTPUT"
+                fi
+              done
+            fi
+            echo "any_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD)
+
+          check_service() {
+            local name=$1; shift
+            for pattern in "$@"; do
+              if echo "$CHANGED_FILES" | grep -q "$pattern"; then
+                echo "true"
+                return
+              fi
+            done
+            echo "false"
+          }
+
+          WEB=$(check_service web "apps/web/" "packages/")
+          OPENCLAW=$(check_service openclaw-gateway "apps/openclaw-gateway/" "packages/")
+          TEMPORAL=$(check_service temporal-worker "apps/temporal-worker/" "packages/")
+          AGENT=$(check_service agent-worker "apps/agent-worker/" "packages/")
+
+          echo "web=${WEB}" >> "$GITHUB_OUTPUT"
+          echo "openclaw-gateway=${OPENCLAW}" >> "$GITHUB_OUTPUT"
+          echo "temporal-worker=${TEMPORAL}" >> "$GITHUB_OUTPUT"
+          echo "agent-worker=${AGENT}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$WEB" == "true" || "$OPENCLAW" == "true" || "$TEMPORAL" == "true" || "$AGENT" == "true" ]]; then
+            echo "any_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # -------------------------------------------------------------------
+  # 2. Build & push Docker images to ECR
+  # -------------------------------------------------------------------
+  build-and-push:
+    name: "Build ${{ matrix.service }}"
+    needs: detect-changes
+    if: needs.detect-changes.outputs.any_changed == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: web
+            dockerfile: apps/web/Dockerfile
+            context: .
+            enabled: ${{ needs.detect-changes.outputs.web }}
+          - service: openclaw-gateway
+            dockerfile: apps/openclaw-gateway/Dockerfile
+            context: .
+            enabled: ${{ needs.detect-changes.outputs.openclaw-gateway }}
+          - service: temporal-worker
+            dockerfile: apps/temporal-worker/Dockerfile
+            context: .
+            enabled: ${{ needs.detect-changes.outputs.temporal-worker }}
+          - service: agent-worker
+            dockerfile: apps/agent-worker/Dockerfile
+            context: .
+            enabled: ${{ needs.detect-changes.outputs.agent-worker }}
+    steps:
+      - name: Skip if not changed
+        if: matrix.enabled != 'true'
+        run: echo "Skipping ${{ matrix.service }} — no changes detected."
+
+      - name: Checkout
+        if: matrix.enabled == 'true'
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        if: matrix.enabled == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: matrix.enabled == 'true'
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        if: matrix.enabled == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Docker metadata
+        if: matrix.enabled == 'true'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.ECR_REGISTRY }}/sales-parrot/${{ matrix.service }}
+          tags: |
+            type=sha,prefix=
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        if: matrix.enabled == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            SERVICE=${{ matrix.service }}
+            GIT_SHA=${{ github.sha }}
+
+  # -------------------------------------------------------------------
+  # 3. Update image tags and sync ArgoCD
+  # -------------------------------------------------------------------
+  deploy-staging:
+    name: Deploy to Staging
+    needs: [detect-changes, build-and-push]
+    if: |
+      always() &&
+      needs.detect-changes.outputs.any_changed == 'true' &&
+      needs.build-and-push.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://sales-parrot.staging.example.com
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install ArgoCD CLI
+        run: |
+          curl -sSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+          chmod +x argocd
+          sudo mv argocd /usr/local/bin/
+
+      - name: Sync ArgoCD staging application
+        env:
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          # Build --parameter overrides for changed services
+          PARAMS=""
+          if [[ "${{ needs.detect-changes.outputs.web }}" == "true" ]]; then
+            PARAMS="$PARAMS -p web.image.tag=${SHORT_SHA}"
+          fi
+          if [[ "${{ needs.detect-changes.outputs.openclaw-gateway }}" == "true" ]]; then
+            PARAMS="$PARAMS -p openclawGateway.image.tag=${SHORT_SHA}"
+          fi
+          if [[ "${{ needs.detect-changes.outputs.temporal-worker }}" == "true" ]]; then
+            PARAMS="$PARAMS -p temporalWorker.image.tag=${SHORT_SHA}"
+          fi
+          if [[ "${{ needs.detect-changes.outputs.agent-worker }}" == "true" ]]; then
+            PARAMS="$PARAMS -p agentWorker.image.tag=${SHORT_SHA}"
+          fi
+
+          argocd app set sales-parrot-staging \
+            --server "$ARGOCD_SERVER" \
+            --grpc-web \
+            $PARAMS
+
+          argocd app sync sales-parrot-staging \
+            --server "$ARGOCD_SERVER" \
+            --grpc-web \
+            --prune \
+            --timeout 300
+
+          argocd app wait sales-parrot-staging \
+            --server "$ARGOCD_SERVER" \
+            --grpc-web \
+            --timeout 300 \
+            --health
+
+      - name: Staging smoke test
+        run: |
+          echo "Running smoke tests against staging..."
+          for i in {1..10}; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              https://sales-parrot.staging.example.com/api/health || true)
+            if [[ "$STATUS" == "200" ]]; then
+              echo "Staging health check passed."
+              exit 0
+            fi
+            echo "Attempt $i: got $STATUS, retrying in 10s..."
+            sleep 10
+          done
+          echo "Staging health check failed after 10 attempts."
+          exit 1
+
+  # -------------------------------------------------------------------
+  # 4. Production deploy — manual trigger or approval gate
+  # -------------------------------------------------------------------
+  deploy-production:
+    name: Deploy to Production
+    needs: [detect-changes, build-and-push, deploy-staging]
+    if: |
+      always() &&
+      needs.deploy-staging.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production')
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://sales-parrot.example.com
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install ArgoCD CLI
+        run: |
+          curl -sSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+          chmod +x argocd
+          sudo mv argocd /usr/local/bin/
+
+      - name: Set image tags on production app
+        env:
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          PARAMS=""
+          if [[ "${{ needs.detect-changes.outputs.web }}" == "true" ]]; then
+            PARAMS="$PARAMS -p web.image.tag=${SHORT_SHA}"
+          fi
+          if [[ "${{ needs.detect-changes.outputs.openclaw-gateway }}" == "true" ]]; then
+            PARAMS="$PARAMS -p openclawGateway.image.tag=${SHORT_SHA}"
+          fi
+          if [[ "${{ needs.detect-changes.outputs.temporal-worker }}" == "true" ]]; then
+            PARAMS="$PARAMS -p temporalWorker.image.tag=${SHORT_SHA}"
+          fi
+          if [[ "${{ needs.detect-changes.outputs.agent-worker }}" == "true" ]]; then
+            PARAMS="$PARAMS -p agentWorker.image.tag=${SHORT_SHA}"
+          fi
+
+          argocd app set sales-parrot-production \
+            --server "$ARGOCD_SERVER" \
+            --grpc-web \
+            $PARAMS
+
+          echo "Production application updated. Sync must be triggered manually."
+          echo "Run: argocd app sync sales-parrot-production"
+
+      - name: Trigger manual sync (production)
+        env:
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          argocd app sync sales-parrot-production \
+            --server "$ARGOCD_SERVER" \
+            --grpc-web \
+            --prune \
+            --timeout 600
+
+          argocd app wait sales-parrot-production \
+            --server "$ARGOCD_SERVER" \
+            --grpc-web \
+            --timeout 600 \
+            --health
+
+      - name: Production smoke test
+        run: |
+          echo "Running smoke tests against production..."
+          for i in {1..15}; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              https://sales-parrot.example.com/api/health || true)
+            if [[ "$STATUS" == "200" ]]; then
+              echo "Production health check passed."
+              exit 0
+            fi
+            echo "Attempt $i: got $STATUS, retrying in 15s..."
+            sleep 15
+          done
+          echo "Production health check failed after 15 attempts."
+          exit 1
